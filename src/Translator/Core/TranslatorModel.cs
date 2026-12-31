@@ -117,16 +117,20 @@ public sealed class TranslatorModel : ObservableObject
         get => _inputText;
         set
         {
-            if (SetField(ref _inputText, value))
+            if (_inputText == value)
             {
-                OnPropertyChanged(nameof(InputLength));
-                OnPropertyChanged(nameof(CharCounterText));
-                OnPropertyChanged(nameof(IsNearLimit));
-                OnPropertyChanged(nameof(IsOverLimit));
-                if (_settings.AutoTranslate)
-                {
-                    ScheduleAutoTranslate();
-                }
+                return;
+            }
+            // Invalidate immediately, not after the auto-translate delay. A canceled engine may still finish.
+            InvalidateTranslation();
+            SetField(ref _inputText, value);
+            OnPropertyChanged(nameof(InputLength));
+            OnPropertyChanged(nameof(CharCounterText));
+            OnPropertyChanged(nameof(IsNearLimit));
+            OnPropertyChanged(nameof(IsOverLimit));
+            if (_settings.AutoTranslate && !string.IsNullOrWhiteSpace(value))
+            {
+                ScheduleAutoTranslate();
             }
         }
     }
@@ -142,8 +146,10 @@ public sealed class TranslatorModel : ObservableObject
         get => _sourceCode;
         set
         {
-            if (SetField(ref _sourceCode, value))
+            if (_sourceCode != value)
             {
+                InvalidateTranslation();
+                SetField(ref _sourceCode, value);
                 _settings.SourceCode = value;
                 UpdateOfflineFooter();
                 Translate();
@@ -156,8 +162,10 @@ public sealed class TranslatorModel : ObservableObject
         get => _targetCode;
         set
         {
-            if (SetField(ref _targetCode, value))
+            if (_targetCode != value)
             {
+                InvalidateTranslation();
+                SetField(ref _targetCode, value);
                 _settings.TargetCode = value;
                 UpdateOfflineFooter();
                 Translate();
@@ -260,22 +268,25 @@ public sealed class TranslatorModel : ObservableObject
     {
         // An explicit translation supersedes a pending auto-translate debounce, which would otherwise
         // translate the same text again (and add a duplicate history entry).
-        _autoTranslateCts?.Cancel();
+        CancelAutoTranslate();
 
         var text = _inputText.Trim();
         if (text.Length == 0)
         {
+            InvalidateTranslation();
             return;
         }
         if (text.Length > MaxInputChars)
         {
+            InvalidateTranslation();
             ErrorMessage = L10n.Format("error.too.long", MaxInputChars, text.Length);
             return;
         }
 
-        _translationCts?.Cancel();
+        var previous = _translationCts;
         var cts = new CancellationTokenSource();
         _translationCts = cts;
+        previous?.Cancel();
         CurrentTranslationTask = PerformTranslationAsync(text, cts);
     }
 
@@ -299,6 +310,8 @@ public sealed class TranslatorModel : ObservableObject
             newTarget = DefaultCounterpartCode(newSource);
         }
 
+        // Use the detected language above before clearing the previous result/detection.
+        InvalidateTranslation();
         SetPairSilently(newSource, newTarget);
         UpdateOfflineFooter();
         Translate();
@@ -318,24 +331,39 @@ public sealed class TranslatorModel : ObservableObject
 
     public void Clear()
     {
-        _translationCts?.Cancel();
-        _autoTranslateCts?.Cancel();
-        InputText = "";
+        if (_inputText.Length == 0)
+        {
+            InvalidateTranslation();
+        }
+        else
+        {
+            InputText = "";
+        }
+    }
+
+    /// <summary>Abandon pending work and any result tied to the previous input, pair, or mode.</summary>
+    private void InvalidateTranslation()
+    {
+        CancelAutoTranslate();
+        var previous = _translationCts;
+        _translationCts = null;
+        previous?.Cancel();
+        _lastDetectedSource = null;
+        _lastTargetCode = null;
+        IsTranslating = false;
         OutputText = "";
+        Engine = EngineKind.None;
         ErrorMessage = null;
         Notice = null;
-        Engine = EngineKind.None;
     }
+
+    private bool IsCurrentTranslation(CancellationTokenSource cts) =>
+        ReferenceEquals(_translationCts, cts) && !cts.IsCancellationRequested;
 
     public void ClearHistory() => _historyStore.Clear();
 
     /// <summary>Called before showing a "translate selection" result, mirroring macOS translateSelection.</summary>
-    public void PrepareForSelection()
-    {
-        ErrorMessage = null;
-        OutputText = "";
-        Engine = EngineKind.None;
-    }
+    public void PrepareForSelection() => InvalidateTranslation();
 
     public void ShowError(string message) => ErrorMessage = message;
 
@@ -447,13 +475,13 @@ public sealed class TranslatorModel : ObservableObject
                 try
                 {
                     var result = await _online.TranslateAsync(text, source ?? AppLanguage.AutoCode, target, cts.Token).ConfigureAwait(true);
-                    if (cts.IsCancellationRequested)
+                    if (!IsCurrentTranslation(cts))
                     {
                         return;
                     }
 
                     var (finalResult, finalTarget) = await ResolveSmartPairAsync(text, source, target, result, cts.Token).ConfigureAwait(true);
-                    if (cts.IsCancellationRequested)
+                    if (!IsCurrentTranslation(cts))
                     {
                         return;
                     }
@@ -471,7 +499,7 @@ public sealed class TranslatorModel : ObservableObject
                 }
                 catch (Exception)
                 {
-                    if (cts.IsCancellationRequested)
+                    if (!IsCurrentTranslation(cts))
                     {
                         return;
                     }
@@ -487,8 +515,10 @@ public sealed class TranslatorModel : ObservableObject
         }
         finally
         {
-            if (!cts.IsCancellationRequested)
+            // A canceled older operation must never turn off the spinner of its replacement.
+            if (ReferenceEquals(_translationCts, cts))
             {
+                _translationCts = null;
                 IsTranslating = false;
             }
         }
@@ -516,19 +546,24 @@ public sealed class TranslatorModel : ObservableObject
             return (result, target);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var retried = await _online.TranslateAsync(text, AppLanguage.AutoCode, newTarget, cancellationToken).ConfigureAwait(true);
         return (retried, newTarget);
     }
 
     private async Task TranslateOfflineAsync(string text, string? source, string target, CancellationTokenSource cts)
     {
+        if (!IsCurrentTranslation(cts))
+        {
+            return;
+        }
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
         timeoutCts.CancelAfter(OfflineTimeout);
 
         try
         {
             var result = await _offline.TranslateAsync(text, source, target, timeoutCts.Token).ConfigureAwait(true);
-            if (cts.IsCancellationRequested)
+            if (!IsCurrentTranslation(cts))
             {
                 return;
             }
@@ -544,7 +579,7 @@ public sealed class TranslatorModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            if (cts.IsCancellationRequested)
+            if (!IsCurrentTranslation(cts))
             {
                 return;
             }
@@ -552,7 +587,7 @@ public sealed class TranslatorModel : ObservableObject
         }
         catch (OfflineTranslationException ex)
         {
-            if (cts.IsCancellationRequested)
+            if (!IsCurrentTranslation(cts))
             {
                 return;
             }
@@ -638,9 +673,16 @@ public sealed class TranslatorModel : ObservableObject
         OfflineUpdateMessage = L10n.Format("offline.update.message", string.Join(", ", codes.Select(L10n.LanguageName)));
     }
 
+    private void CancelAutoTranslate()
+    {
+        var previous = _autoTranslateCts;
+        _autoTranslateCts = null;
+        previous?.Cancel();
+    }
+
     private void ScheduleAutoTranslate()
     {
-        _autoTranslateCts?.Cancel();
+        CancelAutoTranslate();
         var cts = new CancellationTokenSource();
         _autoTranslateCts = cts;
         _ = RunAutoTranslateAsync(cts);
@@ -656,7 +698,7 @@ public sealed class TranslatorModel : ObservableObject
         {
             return;
         }
-        if (!cts.IsCancellationRequested)
+        if (ReferenceEquals(_autoTranslateCts, cts) && !cts.IsCancellationRequested && _settings.AutoTranslate)
         {
             Translate();
         }
@@ -667,9 +709,16 @@ public sealed class TranslatorModel : ObservableObject
         switch (e.PropertyName)
         {
             case nameof(SettingsStore.OfflineOnly):
+                InvalidateTranslation();
                 OnPropertyChanged(nameof(EnginePrivacyText));
                 UpdateOfflineFooter();
                 Translate();
+                break;
+            case nameof(SettingsStore.AutoTranslate):
+                if (!_settings.AutoTranslate)
+                {
+                    CancelAutoTranslate();
+                }
                 break;
             case nameof(SettingsStore.SelectionHotkey):
                 OnPropertyChanged(nameof(InputPlaceholder));

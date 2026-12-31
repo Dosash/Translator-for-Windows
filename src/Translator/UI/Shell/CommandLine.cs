@@ -13,6 +13,8 @@ public enum CliCommandKind
     Translate,
     /// <summary>Select a screen area, recognize its text and translate it.</summary>
     TranslateScreen,
+    /// <summary>Repeat the last confirmed screen area, or select a new one when unavailable.</summary>
+    RepeatScreen,
     /// <summary>Open <see cref="CliCommand.Window"/> (starting the app if needed).</summary>
     Open,
     /// <summary>Ask the running instance to exit.</summary>
@@ -46,6 +48,7 @@ public static class CommandLine
 {
     public const string TranslateFlag = "--translate";
     public const string TranslateScreenFlag = "--translate-screen";
+    public const string RepeatScreenFlag = "--repeat-screen";
     public const string OpenFlag = "--open";
     public const string QuitFlag = "--quit";
     public const string TestTranslateFlag = "--test-translate";
@@ -85,6 +88,8 @@ public static class CommandLine
                         : Invalid($"Usage: Translator.exe {TranslateFlag} \"text\"");
                 case TranslateScreenFlag:
                     return new CliCommand(CliCommandKind.TranslateScreen);
+                case RepeatScreenFlag:
+                    return new CliCommand(CliCommandKind.RepeatScreen);
                 case OpenFlag:
                     return rest.Count >= 1 && WindowNames.TryGetValue(rest[0].Trim(), out var window)
                         ? new CliCommand(CliCommandKind.Open, Window: window)

@@ -20,6 +20,7 @@ public sealed class SettingsStore : ObservableObject
     private Hotkey _clipboardHotkey = Hotkey.DefaultClipboard;
     private Hotkey _panelHotkey = Hotkey.DefaultPanel;
     private Hotkey _screenHotkey = Hotkey.DefaultScreen;
+    private Hotkey _repeatScreenHotkey = Hotkey.DefaultRepeatScreen;
     private bool _autoTranslate = true;
     private bool _offlineOnly;
     private AppTheme _appTheme = AppTheme.CalmGlass;
@@ -95,6 +96,13 @@ public sealed class SettingsStore : ObservableObject
     {
         get => _screenHotkey;
         set { if (SetField(ref _screenHotkey, value)) { Save(); HotkeysChanged?.Invoke(this, EventArgs.Empty); } }
+    }
+
+    /// <summary>"Repeat screen area" (OCR). Only the hotkey is persisted, never the region itself.</summary>
+    public Hotkey RepeatScreenHotkey
+    {
+        get => _repeatScreenHotkey;
+        set { if (SetField(ref _repeatScreenHotkey, value)) { Save(); HotkeysChanged?.Invoke(this, EventArgs.Empty); } }
     }
 
     public bool AutoTranslate
@@ -273,6 +281,7 @@ public sealed class SettingsStore : ObservableObject
         _clipboardHotkey = data.ClipboardHotkey is null ? Hotkey.DefaultClipboard : ParseHotkeyOrNone(data.ClipboardHotkey);
         _panelHotkey = data.PanelHotkey is null ? Hotkey.DefaultPanel : ParseHotkeyOrNone(data.PanelHotkey);
         _screenHotkey = data.ScreenHotkey is null ? Hotkey.DefaultScreen : ParseHotkeyOrNone(data.ScreenHotkey);
+        _repeatScreenHotkey = data.RepeatScreenHotkey is null ? Hotkey.DefaultRepeatScreen : ParseHotkeyOrNone(data.RepeatScreenHotkey);
         _autoTranslate = data.AutoTranslate ?? true;
         _offlineOnly = data.OfflineOnly ?? false;
         _appTheme = AppThemeInfo.Parse(data.AppTheme);
@@ -313,6 +322,7 @@ public sealed class SettingsStore : ObservableObject
                 ClipboardHotkey = _clipboardHotkey.Display,
                 PanelHotkey = _panelHotkey.Display,
                 ScreenHotkey = _screenHotkey.Display,
+                RepeatScreenHotkey = _repeatScreenHotkey.Display,
                 AutoTranslate = _autoTranslate,
                 OfflineOnly = _offlineOnly,
                 AppTheme = _appTheme.ToString(),
@@ -341,6 +351,7 @@ public sealed class SettingsStore : ObservableObject
         public string? ClipboardHotkey { get; set; }
         public string? PanelHotkey { get; set; }
         public string? ScreenHotkey { get; set; }
+        public string? RepeatScreenHotkey { get; set; }
         public bool? AutoTranslate { get; set; }
         public bool? OfflineOnly { get; set; }
         public string? AppTheme { get; set; }

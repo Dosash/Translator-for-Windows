@@ -31,6 +31,8 @@ public class SettingsStoreTests : IDisposable
         Assert.Equal(Hotkey.DefaultPanel, settings.PanelHotkey);
         Assert.Equal(Hotkey.DefaultScreen, settings.ScreenHotkey);
         Assert.Equal("Ctrl+Alt+S", settings.ScreenHotkey.Display);
+        Assert.Equal(Hotkey.DefaultRepeatScreen, settings.RepeatScreenHotkey);
+        Assert.Equal("Ctrl+Alt+Shift+S", settings.RepeatScreenHotkey.Display);
         Assert.True(settings.AutoTranslate);
         Assert.False(settings.OfflineOnly);
         Assert.Equal(AppTheme.CalmGlass, settings.AppTheme);
@@ -119,6 +121,30 @@ public class SettingsStoreTests : IDisposable
         settings.ScreenHotkey = new Hotkey(ModifierKeys.Control | ModifierKeys.Alt, Key.O);
 
         Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void RepeatScreenHotkeyPersistsAndReloads()
+    {
+        var settings = new SettingsStore(_path);
+        var raised = 0;
+        settings.HotkeysChanged += (_, _) => raised++;
+        var custom = new Hotkey(ModifierKeys.Control | ModifierKeys.Shift, Key.R);
+        settings.RepeatScreenHotkey = custom;
+        settings.RepeatScreenHotkey = custom;
+        Assert.Equal(1, raised);
+        Assert.Equal(custom, new SettingsStore(_path).RepeatScreenHotkey);
+        settings.RepeatScreenHotkey = Hotkey.None;
+        Assert.True(new SettingsStore(_path).RepeatScreenHotkey.IsNone);
+    }
+
+    [Fact]
+    public void ExistingSettingsKeepScreenHotkeyAndGetRepeatDefault()
+    {
+        File.WriteAllText(_path, """{ "ScreenHotkey": "Ctrl+Alt+G" }""");
+        var settings = new SettingsStore(_path);
+        Assert.Equal("Ctrl+Alt+G", settings.ScreenHotkey.Display);
+        Assert.Equal(Hotkey.DefaultRepeatScreen, settings.RepeatScreenHotkey);
     }
 
     [Fact]

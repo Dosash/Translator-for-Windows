@@ -47,7 +47,20 @@ public static class OcrScaling
             return null;
         }
         var scale = Fit(preferred, width, height, maxImageDimension, padding);
-        return scale >= 1.5 ? scale : null;
+        if (scale >= 1.5)
+        {
+            return scale;
+        }
+
+        // Older Windows engines have a smaller bitmap limit. If a whole-factor increase does not fit,
+        // try meaningful fractional headroom without throwing away the native candidate.
+        var longest = Math.Max(width, height);
+        if (longest <= 0 || usedScale < 1)
+        {
+            return null;
+        }
+        var available = Math.Min(preferred, (double)(maxImageDimension - padding * 2) / longest);
+        return available >= 1.2 ? available : null;
     }
 
     /// <summary>The largest scale ≤ <paramref name="preferred"/> that keeps the padded image within the engine's limit.</summary>

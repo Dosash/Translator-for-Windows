@@ -43,7 +43,7 @@ public partial class FirstRunWindow : AuxWindow
     private void UpdateHotkeysCaption() =>
         HotkeysCaption.Text = L10n.Format("first.hotkeys.caption",
             Display(_settings.SelectionHotkey), Display(_settings.ClipboardHotkey), Display(_settings.PanelHotkey),
-            Display(_settings.ScreenHotkey));
+            Display(_settings.ScreenHotkey)) + $"\n{Display(_settings.RepeatScreenHotkey)} — {L10n.T("hotkey.screen.repeat")}";
 
     private void UpdateThemeSelection()
     {

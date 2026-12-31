@@ -56,18 +56,36 @@ public static class ScreenTextRecognizer
             }
 
             var maxDimension = (int)OcrEngine.MaxImageDimension;
-            var scale = OcrScaling.InitialScale(region.Width, region.Height, maxDimension, Padding);
-            var best = OcrRecognizerChooser.PickBest(await RecognizePassAsync(engines, region, scale, cancellationToken).ConfigureAwait(false));
-            var passes = $"x{scale:0.##}";
+            var (best, passes) = await RecognizeImageAsync(engines, region, maxDimension, cancellationToken).ConfigureAwait(false);
 
-            var retryScale = OcrScaling.RetryScale(region.Width, region.Height, maxDimension, scale, best is not null, best?.MedianLineHeight, Padding);
-            if (retryScale is { } retry)
+            // Very low-contrast UI text can be invisible to Windows OCR, even after upscaling. If the
+            // normal path found no text, try a separate contrast-stretched grayscale copy in memory.
+            // Never replace an already-recognized original with a heuristic contrast result.
+            if (best is null)
             {
-                var retryEngines = best is null ? engines : engines.Where(e => e.Tag == best.Tag).ToList();
-                var second = await RecognizePassAsync(retryEngines, region, retry, cancellationToken).ConfigureAwait(false);
-                // Upscaled results first: they win ties.
-                best = OcrRecognizerChooser.PickBest(best is null ? second : [.. second, best]);
-                passes += $", x{retry:0.##}";
+                BgraImage? enhanced = null;
+                try
+                {
+                    enhanced = OcrContrast.TryStretch(region, cancellationToken);
+                    if (enhanced is not null)
+                    {
+                        var (candidate, contrastPasses) = await RecognizeImageAsync(engines, enhanced, maxDimension, cancellationToken).ConfigureAwait(false);
+                        best = candidate;
+                        passes += $", contrast ({contrastPasses})";
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write($"ScreenOcr: optional contrast retry failed ({ex.GetType().Name}, 0x{ex.HResult:X8})");
+                }
+                finally
+                {
+                    enhanced?.Clear();
+                }
             }
 
             DebugLog.Write($"ScreenOcr: region {region.Width}x{region.Height}, passes {passes}, recognizers {string.Join(",", engines.Select(e => e.Tag))}, " +
@@ -85,13 +103,43 @@ public static class ScreenTextRecognizer
         }
     }
 
+    private static async Task<(OcrCandidate? Best, string Passes)> RecognizeImageAsync(
+        IReadOnlyList<Engine> engines, BgraImage region, int maxDimension, CancellationToken cancellationToken)
+    {
+        var scale = OcrScaling.InitialScale(region.Width, region.Height, maxDimension, Padding);
+        var best = OcrRecognizerChooser.PickBest(await RecognizePassAsync(engines, region, scale, cancellationToken).ConfigureAwait(false));
+        var passes = $"x{scale:0.##}";
+
+        var retryScale = OcrScaling.RetryScale(region.Width, region.Height, maxDimension, scale, best is not null, best?.MedianLineHeight, Padding);
+        if (retryScale is { } retry)
+        {
+            var retryEngines = best is null ? engines : engines.Where(e => e.Tag == best.Tag).ToList();
+            var second = await RecognizePassAsync(retryEngines, region, retry, cancellationToken).ConfigureAwait(false);
+            // Preserve the usual upscaled tie preference, but prefer the native candidate on ties when only
+            // a small fractional increase fits the engine's limit.
+            best = OcrRecognizerChooser.PickBest(best is null ? second :
+                retry < 2 ? [best, .. second] : [.. second, best]);
+            passes += $", x{retry:0.##}";
+        }
+
+        return (best, passes);
+    }
+
     private static async Task<List<OcrCandidate>> RecognizePassAsync(IReadOnlyList<Engine> engines, BgraImage region, double scale, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var scaled = region.Scale(scale);
-        var prepared = scaled.Pad(Padding);
-        if (!ReferenceEquals(scaled, region))
+        BgraImage prepared;
+        try
         {
-            scaled.Clear();
+            prepared = scaled.Pad(Padding);
+        }
+        finally
+        {
+            if (!ReferenceEquals(scaled, region))
+            {
+                scaled.Clear();
+            }
         }
         try
         {

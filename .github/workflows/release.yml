@@ -91,6 +91,11 @@ jobs:
 
           Проверить целостность файлов можно по \`SHA256SUMS.txt\`."
 
+          # Stable releases may provide exact version-specific notes alongside the source.
+          if [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ -f "docs/releases/${TAG_NAME}.md" ]]; then
+            NOTES="$(cat "docs/releases/${TAG_NAME}.md")"
+          fi
+
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" dist/*.zip dist/*.exe dist/SHA256SUMS.txt --clobber
           else

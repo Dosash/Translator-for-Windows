@@ -121,6 +121,16 @@ public class CommandLineTests
         Assert.Null(command.Text);
     }
 
+    [Theory]
+    [InlineData("--repeat-screen")]
+    [InlineData("--REPEAT-SCREEN")]
+    public void RepeatScreen_flag_needs_no_text(string flag)
+    {
+        var command = CommandLine.Parse([flag]);
+        Assert.Equal(CliCommandKind.RepeatScreen, command.Kind);
+        Assert.Null(command.Text);
+    }
+
     [Fact]
     public void TranslateScreen_is_not_mistaken_for_translate_with_text()
     {

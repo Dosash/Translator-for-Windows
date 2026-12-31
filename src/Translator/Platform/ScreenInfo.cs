@@ -57,7 +57,7 @@ public static class ScreenInfo
             var info = new NativeMethods.MONITORINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MONITORINFO>() };
             if (NativeMethods.GetMonitorInfo(handle, ref info))
             {
-                monitors.Add(new MonitorMetrics(info.rcMonitor.ToPixelRect(), info.rcWork.ToPixelRect(), GetScale(handle)));
+                monitors.Add(new MonitorMetrics(info.rcMonitor.ToPixelRect(), info.rcWork.ToPixelRect(), GetScale(handle)) { Handle = handle });
             }
         }
         return monitors;

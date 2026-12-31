@@ -84,8 +84,15 @@ public sealed class BgraImage
             return this;
         }
         var horizontal = ResampleAxis(Pixels, Width, Height, width, horizontal: true);
-        var result = ResampleAxis(horizontal, width, Height, height, horizontal: false);
-        return new BgraImage(width, height, result);
+        try
+        {
+            var result = ResampleAxis(horizontal, width, Height, height, horizontal: false);
+            return new BgraImage(width, height, result);
+        }
+        finally
+        {
+            Array.Clear(horizontal);
+        }
     }
 
     private (byte B, byte G, byte R) DominantEdgeColor()

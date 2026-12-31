@@ -34,6 +34,9 @@ public sealed class ScreenSnapshot : IDisposable
         return new ScreenSnapshot(snapshots);
     }
 
+    /// <summary>Capture only a previously validated physical screen rectangle in fresh pixels.</summary>
+    internal static BgraImage? CaptureArea(PixelRect rect) => CaptureRect(rect);
+
     public void Dispose()
     {
         foreach (var snapshot in Monitors)

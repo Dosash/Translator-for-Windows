@@ -76,6 +76,7 @@ Tests mirror the module folders: `tests/Translator.Tests/{Core,Platform,Offline,
 | Themes Calm / Neon / Frost Glass, system accent | Same themes; Mica/Acrylic backdrop on Windows 11, Windows accent color |
 | Update check via GitHub Releases | Same (`Dosash/Translator-for-Windows`) |
 | — | `Ctrl+Alt+S` — translate a screen area: freeze-frame, drag a rectangle, `Windows.Media.Ocr` on this PC, bubble next to the area |
+| — | `Ctrl+Alt+Shift+S` — repeat translation of the last confirmed area with fresh pixels |
 
 The copy/paste chord is not always `Ctrl+C`/`Ctrl+V`: `InputProfile.Classify` looks at the target
 window's process image name and window class and picks one of three profiles — terminals and
@@ -129,6 +130,14 @@ Hotkey `Ctrl+Alt+S` (`HotkeyManager.ScreenId` = 4, `SettingsStore.ScreenHotkey`)
    `ms-settings:regionlanguage`. Closing the bubble while recognizing drops the result.
 5. Pixels are zeroed after use (snapshot, crop, scaled copies, the overlay bitmap, the GDI DIB section).
 
+The repeat hotkey `Ctrl+Alt+Shift+S` (`HotkeyManager.RepeatScreenId` = 5, `SettingsStore.RepeatScreenHotkey`),
+tray command or `--repeat-screen` runs the same OCR/bubble pipeline without the overlay when
+`ScreenRegionMemory` has a confirmed rectangle in the current physical monitor layout. Only coordinates,
+monitor identities, bounds and scale are held in memory. The layout is verified before and after a fresh
+rectangle-only capture; if unavailable or changed, the standard selector opens. A cancelled new selection
+does not overwrite the previous valid rectangle. Nothing about the region or its pixels is persisted or
+captured in the background.
+
 OCR languages come with Windows language features ("Optical character recognition"); installing one needs
 Windows Settings or `Add-WindowsCapability -Online -Name "Language.OCR~~~<tag>~0.0.1.0"` (administrator).
 
@@ -157,7 +166,8 @@ Up to 3 models stay loaded (≈400 MB each) and are released after 10 idle minut
 | `Translator.exe` | normal start (shows first-run window once) |
 | `Translator.exe --autostart` | start silently at sign-in |
 | `Translator.exe --translate "text"` | open the panel and translate (forwards to the running instance) |
-| `Translator.exe --translate-screen` | select a screen area and translate its text (forwards to the running instance) |
+| `Translator.exe --translate-screen` | select a new screen area and translate its text (forwards to the running instance) |
+| `Translator.exe --repeat-screen` | translate the current contents of the last area, or open the selector if unavailable |
 | `Translator.exe --open panel\|settings\|history\|offline\|firstrun` | open that window (forwards to the running instance, or starts the app and opens it) |
 | `Translator.exe --quit` | ask the running instance to exit cleanly and wait until it's gone (exit code 0 also when nothing runs) |
 | `Translator.exe --test-translate "text"` | print the Google translation to the console and exit |
@@ -251,6 +261,8 @@ The English text is the source of truth for meaning.
 | hotkey.panel.caption | Opens the panel from any app |
 | hotkey.screen | Translate screen area |
 | hotkey.screen.caption | Select an area on screen: the text is recognized on this PC and translated |
+| hotkey.screen.repeat | Repeat screen area |
+| hotkey.screen.repeat.caption | Translates the current contents of the last area without selecting it again; select anew if unavailable |
 | hotkey.recording | Press a shortcut… |
 | hotkey.recorder.help | Click, then press a new shortcut. Esc — cancel, Backspace — turn off. |
 | hotkey.none | Off |

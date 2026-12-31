@@ -59,6 +59,163 @@ public class TranslatorModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ChangedInput_ClearsPreviousResultEvenWhenNewTranslationFails()
+    {
+        var (model, _, history, online, offline, _, _) = Build(source: "en", target: "ru");
+        online.Handler = (_, _, _) => Task.FromResult(new OnlineTranslation("old result", "en"));
+        model.InputText = "HELLO WORLD";
+        model.Translate();
+        await model.CurrentTranslationTask!;
+        Assert.Equal("old result", model.OutputText);
+        Assert.Equal(EngineKind.Google, model.Engine);
+
+        online.Handler = (_, _, _) => Task.FromException<OnlineTranslation>(new GoogleTranslateException("network down"));
+        offline.Handler = (_, _, _) => Task.FromException<OfflineTranslation>(new OfflineTranslationException("no model"));
+        model.ShowError("old error");
+        model.InputText = "Hello, world!";
+        Assert.Empty(model.OutputText);
+        Assert.Equal(EngineKind.None, model.Engine);
+        Assert.Null(model.ErrorMessage);
+        Assert.Null(model.Notice);
+        Assert.False(model.IsTranslating);
+
+        model.Translate();
+        await model.CurrentTranslationTask!;
+
+        Assert.Empty(model.OutputText);
+        Assert.Equal(EngineKind.None, model.Engine);
+        Assert.Equal(L10n.T("error.no.internet"), model.ErrorMessage);
+        Assert.False(model.IsTranslating);
+        Assert.Single(history.Entries);
+        Assert.Equal("HELLO WORLD", history.Entries[0].Input);
+    }
+
+    [Fact]
+    public async Task ChangedPair_ClearsPreviousTranslationOnFailure()
+    {
+        var (model, _, history, online, offline, _, _) = Build(source: "en", target: "ru");
+        online.Handler = (_, _, _) => Task.FromResult(new OnlineTranslation("old result", "en"));
+        model.InputText = "hello";
+        model.Translate();
+        await model.CurrentTranslationTask!;
+
+        online.Handler = (_, _, _) => Task.FromException<OnlineTranslation>(new GoogleTranslateException("network down"));
+        offline.Handler = (_, _, _) => Task.FromException<OfflineTranslation>(new OfflineTranslationException("no model"));
+        model.TargetCode = "de";
+        await model.CurrentTranslationTask!;
+
+        Assert.Empty(model.OutputText);
+        Assert.Equal(EngineKind.None, model.Engine);
+        Assert.Equal(L10n.T("error.no.internet"), model.ErrorMessage);
+        Assert.False(model.IsTranslating);
+        Assert.Single(history.Entries);
+        Assert.Equal("ru", history.Entries[0].TargetCode);
+    }
+
+    [Fact]
+    public async Task ChangedInput_CancelsPendingResultBeforeDebouncedTranslation()
+    {
+        var (model, settings, history, online, _, _, _) = Build(source: "en", target: "ru");
+        // These engines deliberately ignore cancellation, as a real network response may be too late to stop.
+        var oldResponse = new TaskCompletionSource<OnlineTranslation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newResponse = new TaskCompletionSource<OnlineTranslation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        online.Handler = (text, _, _) => text == "old" ? oldResponse.Task : newResponse.Task;
+        model.InputText = "old";
+        model.Translate();
+        var oldTask = model.CurrentTranslationTask!;
+        Assert.True(model.IsTranslating);
+
+        settings.AutoTranslate = true;
+        model.InputText = "new";
+        Assert.False(model.IsTranslating);
+        Assert.Empty(model.OutputText);
+
+        oldResponse.SetResult(new OnlineTranslation("stale result", "en"));
+        await oldTask;
+        // A debounce may already have launched the new request on a slow runner, but its response is still pending.
+        Assert.Empty(model.OutputText);
+        Assert.Equal(EngineKind.None, model.Engine);
+        Assert.Empty(history.Entries);
+
+        // Disable any remaining debounce and explicitly finish the current input, without leaking a pending test.
+        settings.AutoTranslate = false;
+        model.Translate();
+        var newTask = model.CurrentTranslationTask!;
+        newResponse.SetResult(new OnlineTranslation("fresh result", "en"));
+        await newTask;
+        Assert.Equal("fresh result", model.OutputText);
+        Assert.Single(history.Entries);
+        Assert.Equal("new", history.Entries[0].Input);
+        Assert.False(model.IsTranslating);
+    }
+
+    [Fact]
+    public async Task OldCompletion_DoesNotStopNewRequestSpinner()
+    {
+        var (model, _, history, online, _, _, _) = Build(source: "en", target: "ru");
+        var oldResponse = new TaskCompletionSource<OnlineTranslation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newResponse = new TaskCompletionSource<OnlineTranslation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        online.Handler = (text, _, _) => text == "old" ? oldResponse.Task : newResponse.Task;
+        model.InputText = "old";
+        model.Translate();
+        var oldTask = model.CurrentTranslationTask!;
+
+        model.InputText = "new";
+        model.Translate();
+        var newTask = model.CurrentTranslationTask!;
+        Assert.True(model.IsTranslating);
+
+        oldResponse.SetResult(new OnlineTranslation("stale result", "en"));
+        await oldTask;
+        Assert.True(model.IsTranslating);
+        Assert.Empty(model.OutputText);
+        Assert.Empty(history.Entries);
+
+        newResponse.SetResult(new OnlineTranslation("new result", "en"));
+        await newTask;
+        Assert.Equal("new result", model.OutputText);
+        Assert.Single(history.Entries);
+        Assert.False(model.IsTranslating);
+    }
+
+    [Fact]
+    public async Task PrepareForSelection_AbandonsPendingTranslationBeforeNewOcrTextArrives()
+    {
+        var (model, _, history, online, _, _, _) = Build(source: "en", target: "ru");
+        var response = new TaskCompletionSource<OnlineTranslation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        online.Handler = (_, _, _) => response.Task;
+        model.InputText = "previous input";
+        model.Translate();
+        var previousTask = model.CurrentTranslationTask!;
+
+        model.PrepareForSelection();
+        Assert.False(model.IsTranslating);
+        response.SetResult(new OnlineTranslation("previous translation", "en"));
+        await previousTask;
+
+        Assert.Empty(model.OutputText);
+        Assert.Equal(EngineKind.None, model.Engine);
+        Assert.Empty(history.Entries);
+        Assert.Null(model.ErrorMessage);
+        Assert.Null(model.Notice);
+    }
+
+    [Fact]
+    public async Task SameInputAssignment_DoesNotDiscardSuccessfulResult()
+    {
+        var (model, _, history, online, _, _, _) = Build(source: "en", target: "ru");
+        online.Handler = (_, _, _) => Task.FromResult(new OnlineTranslation("result", "en"));
+        model.InputText = "hello";
+        model.Translate();
+        await model.CurrentTranslationTask!;
+
+        model.InputText = "hello";
+        Assert.Equal("result", model.OutputText);
+        Assert.Equal(EngineKind.Google, model.Engine);
+        Assert.Single(history.Entries);
+    }
+
+    [Fact]
     public async Task OnlineFailure_FallsBackToOfflineWhenReady()
     {
         var (model, _, history, online, offline, status, _) = Build(source: "en", target: "ru");
@@ -94,6 +251,32 @@ public class TranslatorModelTests : IDisposable
         Assert.Single(offline.Calls);
         Assert.Equal(L10n.T("notice.offline.only"), model.Notice);
         Assert.Equal(EngineKind.Offline, model.Engine);
+    }
+
+    [Fact]
+    public async Task ReplacingOnlineRequestWithOfflineMode_IgnoresOldOnlineResponse()
+    {
+        var (model, settings, history, online, offline, status, _) = Build(source: "en", target: "ru");
+        var oldResponse = new TaskCompletionSource<OnlineTranslation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        online.Handler = (_, _, _) => oldResponse.Task;
+        status.States["ru"] = OfflineLanguageState.Installed;
+        offline.Handler = (_, _, _) => Task.FromResult(new OfflineTranslation("offline result", "en"));
+        model.InputText = "hello";
+        model.Translate();
+        var oldTask = model.CurrentTranslationTask!;
+
+        settings.OfflineOnly = true;
+        await model.CurrentTranslationTask!;
+        oldResponse.SetResult(new OnlineTranslation("stale online result", "en"));
+        await oldTask;
+
+        Assert.Equal("offline result", model.OutputText);
+        Assert.Equal(EngineKind.Offline, model.Engine);
+        Assert.Single(online.Calls);
+        Assert.Single(offline.Calls);
+        Assert.Single(history.Entries);
+        Assert.Equal(EngineKind.Offline, history.Entries[0].Engine);
+        Assert.False(model.IsTranslating);
     }
 
     [Fact]

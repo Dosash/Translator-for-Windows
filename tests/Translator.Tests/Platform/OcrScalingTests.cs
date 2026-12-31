@@ -65,8 +65,18 @@ public class OcrScalingTests
     }
 
     [Fact]
-    public void No_retry_when_the_engine_limit_leaves_no_room_to_upscale()
+    public void Older_engine_limit_uses_fractional_headroom_as_a_retry_after_native_pass()
     {
-        Assert.Null(OcrScaling.RetryScale(2000, 300, 2600, 1, foundText: false, medianLineHeight: null, padding: 16));
+        var scale = OcrScaling.RetryScale(2000, 300, 2600, 1, foundText: false, medianLineHeight: null, padding: 16);
+        Assert.NotNull(scale);
+        Assert.Equal(1.284, scale.Value, 3);
+        Assert.True(Math.Round(2000 * scale.Value) + 32 <= 2600);
+    }
+
+    [Fact]
+    public void No_retry_when_the_engine_limit_leaves_no_meaningful_room_to_upscale()
+    {
+        Assert.Null(OcrScaling.RetryScale(2450, 300, 2600, 1, foundText: false, medianLineHeight: null, padding: 16));
+        Assert.Null(OcrScaling.RetryScale(4000, 300, 2600, 0.642, foundText: false, medianLineHeight: null, padding: 16));
     }
 }

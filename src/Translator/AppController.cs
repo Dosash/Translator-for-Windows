@@ -50,6 +50,7 @@ public sealed class AppController : IDisposable
     private bool _selectionInProgress;
     private bool _screenCaptureInProgress;
     private ScreenAreaSelector? _screenSelector;
+    private readonly ScreenRegionMemory _screenRegion = new();
     private bool _disposed;
 
     public AppController(Application app)
@@ -181,6 +182,9 @@ public sealed class AppController : IDisposable
                 break;
             case CliCommandKind.TranslateScreen:
                 _ = TranslateScreenAreaAsync();
+                break;
+            case CliCommandKind.RepeatScreen:
+                _ = TranslateScreenAreaAsync(repeatLast: true);
                 break;
             case CliCommandKind.Normal when fromAnotherInstance:
                 ShowPanel(PanelAnchor.Cursor);
@@ -387,10 +391,10 @@ public sealed class AppController : IDisposable
     }
 
     /// <summary>
-    /// Freeze-frames every monitor, lets the user drag a rectangle, recognizes its text with Windows OCR on this PC
-    /// and shows the translation in the bubble next to the rectangle.
+    /// Lets the user select a new rectangle, or captures fresh pixels from the last confirmed area on request.
+    /// Recognizes its text on this PC and shows the translation in the bubble next to the rectangle.
     /// </summary>
-    private async Task TranslateScreenAreaAsync(bool fromTrayMenu = false)
+    private async Task TranslateScreenAreaAsync(bool fromTrayMenu = false, bool repeatLast = false)
     {
         if (_screenCaptureInProgress || _selectionInProgress || _panel is null || _bubble is null || _disposed)
         {
@@ -406,7 +410,13 @@ public sealed class AppController : IDisposable
             {
                 await Task.Delay(HideBeforeCaptureDelay);
             }
-            if (_disposed || await SelectScreenAreaAsync() is not { } selected)
+            if (_disposed)
+            {
+                return;
+            }
+            var capture = repeatLast ? _screenRegion.Capture(ScreenInfo.GetAllMonitors, ScreenSnapshot.CaptureArea) : null;
+            capture ??= await SelectScreenAreaAsync();
+            if (capture is not { } selected)
             {
                 return;
             }
@@ -499,7 +509,12 @@ public sealed class AppController : IDisposable
         var monitor = selection.Monitor.Monitor;
         DebugLog.Write($"ScreenOcr: selected {selection.Rect.Width}x{selection.Rect.Height} px on a {monitor.Bounds.Width}x{monitor.Bounds.Height} monitor at {monitor.Scale:0.##}x");
         var image = selection.Monitor.Image.Crop(SelectionGeometry.ToSnapshotPixels(selection.Rect, monitor.Bounds));
-        return image is null ? null : (selection.Rect, image);
+        if (image is null)
+        {
+            return null;
+        }
+        _screenRegion.Remember(selection.Rect, snapshot.Monitors.Select(s => s.Monitor).ToArray());
+        return (selection.Rect, image);
     }
 
     private void OpenLanguageSettings()
@@ -562,6 +577,7 @@ public sealed class AppController : IDisposable
         Register(HotkeyManager.ClipboardId, _settings.ClipboardHotkey, () => TranslateClipboard(PanelAnchor.Cursor));
         Register(HotkeyManager.PanelId, _settings.PanelHotkey, TogglePanelFromHotkey);
         Register(HotkeyManager.ScreenId, _settings.ScreenHotkey, () => _ = TranslateScreenAreaAsync());
+        Register(HotkeyManager.RepeatScreenId, _settings.RepeatScreenHotkey, () => _ = TranslateScreenAreaAsync(repeatLast: true));
         _settings.HotkeyError = failed is null ? null : L10n.Format("hotkey.taken", failed);
     }
 
@@ -578,6 +594,7 @@ public sealed class AppController : IDisposable
         menu.Items.Add(CreateMenuItem(L10n.T("hotkey.selection"), _settings.SelectionHotkey, () => _ = TranslateSelectionFromMenuAsync()));
         menu.Items.Add(CreateMenuItem(L10n.T("hotkey.clipboard"), _settings.ClipboardHotkey, () => TranslateClipboard(PanelAnchor.Tray)));
         menu.Items.Add(CreateMenuItem(L10n.T("hotkey.screen"), _settings.ScreenHotkey, () => _ = TranslateScreenAreaAsync(fromTrayMenu: true)));
+        menu.Items.Add(CreateMenuItem(L10n.T("hotkey.screen.repeat"), _settings.RepeatScreenHotkey, () => _ = TranslateScreenAreaAsync(fromTrayMenu: true, repeatLast: true)));
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateMenuItem(L10n.T("history"), Hotkey.None, ShowHistory));
         menu.Items.Add(CreateMenuItem(L10n.T("settings"), Hotkey.None, ShowSettings));
